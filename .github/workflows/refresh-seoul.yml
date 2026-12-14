@@ -1,0 +1,119 @@
+name: Seoul verified transactions
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [refresh, resume, recover, audit]
+        default: refresh
+  schedule:
+    - cron: "17 22 * * *"
+
+concurrency:
+  group: seoul-publication
+  cancel-in-progress: false
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: read
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      MODE: ${{ inputs.mode || 'refresh' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check hold, previous publication and concurrent jobs
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python .github/seoul/gate.py
+      - name: HOLD_INHERITED
+        if: steps.gate.outputs.hold == 'true'
+        run: echo "::warning::Automatic collection blocked"
+      - name: Verify history and isolated failure tests
+        if: steps.gate.outputs.go == 'true'
+        run: python .github/seoul/test_cloud.py
+      - name: Restore verified partition checkpoints
+        if: steps.gate.outputs.fetch == 'true'
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .partial
+          key: molit-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: molit-v1-${{ github.sha }}-
+      - name: Collect 25 districts from MOLIT
+        if: steps.gate.outputs.fetch == 'true'
+        id: fetch
+        env:
+          MOLIT_API_KEY: ${{ secrets.MOLIT_API_KEY }}
+        run: python .github/seoul/source.py .partial
+      - name: HOLD_SOURCE
+        if: failure() && steps.fetch.outputs.hold == 'true'
+        run: echo 'Refresh suspended. Confirm source access and inspect schema before resume.'
+      - uses: actions/cache/save@v4
+        if: always() && steps.fetch.outcome == 'failure' && steps.fetch.outputs.hold != 'true'
+        with:
+          path: .partial
+          key: molit-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Reconcile and validate all source and derived partitions
+        id: build
+        if: steps.gate.outputs.fetch == 'true' || steps.gate.outputs.recover == 'true'
+        run: |
+          if [[ "${{ steps.gate.outputs.recover }}" == 'true' ]]; then
+            python .github/seoul/build.py recover
+          else
+            python .github/seoul/build.py .partial
+          fi
+      - name: HOLD_VALIDATION
+        if: failure() && steps.build.outcome == 'failure'
+        run: echo 'Verification failed. Keep previous public release.'
+      - name: NO_NEW_RELEASE
+        if: steps.build.outputs.status == 'NO_NEW_RELEASE'
+        run: echo 'Complete window, no new data. Keep previous public release.'
+      - name: Verify complete release
+        id: release
+        if: contains(fromJSON('["BASELINE","CHANGED","RECOVERY"]'),steps.build.outputs.status)
+        run: |
+          for file in publish/*.js; do node --check "$file"; done
+          test -s publish/data/meta.json && test -s publish/data/daily.json.gz
+          cmp index.html publish/index.html
+          cmp databrew-analytics.js publish/databrew-analytics.js
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.release.outputs.ready == 'true'
+        with:
+          path: publish
+      - name: Persist the verified ledger and immutable revision
+        if: steps.release.outputs.ready == 'true'
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          if [[ "${{ steps.build.outputs.status }}" != RECOVERY ]]; then
+            cp -R publish/data/. data/
+            cp publish/app.js publish/distance.js .
+            git add -- data app.js distance.js
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Verified Seoul MOLIT release $GITHUB_RUN_ID"
+            git push origin HEAD:main
+          fi
+          echo "LEDGER_COMMIT $(git rev-parse HEAD)"
+      - uses: actions/deploy-pages@v4
+        if: steps.release.outputs.ready == 'true'
+        id: deploy
+      - name: Verify public receipt and frontend
+        if: steps.release.outputs.ready == 'true'
+        run: python .github/seoul/build.py verify
