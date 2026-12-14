@@ -54,7 +54,10 @@ jobs:
         with:
           path: .partial
           key: molit-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: molit-v1-${{ github.sha }}-
+          restore-keys: |
+            molit-v1-${{ github.sha }}-
+            molit-v1-${{ hashFiles('.github/seoul/source.py', '.github/seoul/rules.py') }}-
+            molit-v1-7e07bf8266fdee61f9416013044003c8dd651799-49236022973-1
       - name: Collect 25 districts from MOLIT
         if: steps.gate.outputs.fetch == 'true'
         id: fetch
@@ -64,7 +67,8 @@ jobs:
       - name: HOLD_SOURCE
         if: failure() && steps.fetch.outputs.hold == 'true'
         run: echo 'Refresh suspended. Confirm source access and inspect schema before resume.'
-      - uses: actions/cache/save@v4
+      - name: Retain failed collection checkpoints
+        uses: actions/cache/save@v4
         if: always() && steps.fetch.outcome == 'failure' && steps.fetch.outputs.hold != 'true'
         with:
           path: .partial
@@ -78,6 +82,12 @@ jobs:
           else
             python .github/seoul/build.py .partial
           fi
+      - name: Retain reviewed partitions pending validation repair
+        uses: actions/cache/save@v4
+        if: always() && steps.fetch.outcome == 'success' && steps.build.outcome == 'failure'
+        with:
+          path: .partial
+          key: molit-v1-${{ hashFiles('.github/seoul/source.py', '.github/seoul/rules.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: HOLD_VALIDATION
         if: failure() && steps.build.outcome == 'failure'
         run: echo 'Verification failed. Keep previous public release.'

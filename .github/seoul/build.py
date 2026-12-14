@@ -18,11 +18,18 @@ def write(path,value):
     data=json.dumps(value,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
     if path.endswith('.gz'):
         old=ROOT/path
-        if old.is_file() and gzip.decompress(old.read_bytes())==data:
+        if old.is_file() and json.loads(gzip.decompress(old.read_bytes()))==json.loads(data):
             shutil.copyfile(old,target)
             return
         data=gzip.compress(data,compresslevel=6,mtime=0)
     target.write_bytes(data)
+
+def check_catalog(groups,catalog,asof):
+    # A group can have only withdrawn trades. It remains in the ledger,
+    # but Dataset.snapshot emits no market observation for it.
+    expected={gid for gid,g in groups.items() if g['days'] and g['days'][0]<=asof}
+    require(bool(expected) and len(catalog)==len(expected) and {r[0] for r in catalog}==expected,'catalog')
+    print('catalog',len(expected),'of',len(groups),flush=True)
 
 def export(ds,asof):
     daily=defaultdict(lambda:dict(count=0,records=0,districts=defaultdict(int)))
@@ -48,7 +55,7 @@ def export(ds,asof):
         write(f'data/distance/{days}.json.gz',{k:v for k,v in d.items() if k!='groups'})
         write(f'data/history/{days}.json.gz',dict(items=ds.history_series(asof,days),asOf=asof,days=days))
     write('data/speed.json.gz',ds.speed(asof));write('data/quality.json.gz',report(ds))
-    require(len(catalog)==len(ds.groups) and len(catalog)>0,'catalog')
+    check_catalog(ds.groups,catalog,asof)
     for (name,variable),new in {( 'app.js','today'):asof[:7],('app.js','currentDate'):asof,('distance.js','today'):asof}.items():
         path=PUBLIC/name
         before=path.read_text(encoding='utf-8')
@@ -139,8 +146,17 @@ def build(cache):
     metadata=dict(configured=True,readOnly=True,districts=DISTRICTS,coverage=coverage,history=history,tasks=[],running=False,
                   asOf=stamp,snapshotDate=stamp[:10],revision=revision)
     root=PUBLIC/'data'
+    # A migration without any business change preserves every original monthly byte.
+    if not revisions and len(parts)==len(previous['coverage']):
+        for name in manifest:
+            shutil.copyfile(base/'months'/name,root/'months'/name)
     _,hashes=ledger_meta(metadata,root)
-    for m in targets:readmonth(root,m,parts)
+    for m in targets:
+        current=readmonth(root,m,parts)
+        prior=readmonth(base,m,parts) if m not in targets[-4:] else None
+        for d in DISTRICTS:
+            wanted=snapshot_hash(prior[d]) if prior is not None else items[d,m]['sha']
+            require(snapshot_hash(current[d])==wanted,'export trade multiset')
     meta=dict(version=1,sha256=sha(compact(hashes)),files=hashes,previous=rec['prior'],source=rec['source'],
         run=RUN,base=rec['base'],checked=rec['checked'],validated=now(),count=len(tagged),calls=rec['calls'],
         status='CHANGED' if revisions else 'BASELINE',changes=dict(diff),slots=len(items),changedSlots=revisions,

@@ -37,6 +37,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(s.partition.call_count,1)
             s.collect('11110','202501','different')
             self.assertEqual(s.partition.call_count,2)
+    def test_cancelled_catalog(self):
+        groups={'a':{'days':['2026-12-03']},'b':{'days':[]},'c':{'days':['2026-12-20']}}
+        build.check_catalog(groups,[['a']],'2026-12-14')
+        for bad in ([],[['b']],[['a'],['a']],[['a'],['b']]):
+            with self.assertRaises(ValueError):build.check_catalog(groups,bad,'2026-12-14')
     def test_existing(self):
         data=ROOT/'data'
         old=json.loads((data/'meta.json').read_bytes())
