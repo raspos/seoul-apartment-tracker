@@ -41,6 +41,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python .github/seoul/gate.py
+      - name: DUPLICATE_SKIPPED
+        if: steps.gate.outputs.duplicate == 'true'
+        run: echo 'No collection or deployment for this duplicate request.'
       - name: HOLD_INHERITED
         if: steps.gate.outputs.hold == 'true'
         run: echo "::warning::Automatic collection blocked"
@@ -67,9 +70,9 @@ jobs:
       - name: HOLD_SOURCE
         if: failure() && steps.fetch.outputs.hold == 'true'
         run: echo 'Refresh suspended. Confirm source access and inspect schema before resume.'
-      - name: Retain failed collection checkpoints
+      - name: Retain validated partitions after interruption
         uses: actions/cache/save@v4
-        if: always() && steps.fetch.outcome == 'failure' && steps.fetch.outputs.hold != 'true'
+        if: always() && steps.fetch.outcome == 'failure' && hashFiles('.partial/*.json.gz') != ''
         with:
           path: .partial
           key: molit-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

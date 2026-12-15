@@ -42,6 +42,15 @@ class Tests(unittest.TestCase):
         build.check_catalog(groups,[['a']],'2026-12-14')
         for bad in ([],[['b']],[['a'],['a']],[['a'],['b']]):
             with self.assertRaises(ValueError):build.check_catalog(groups,bad,'2026-12-14')
+    @patch.dict(os.environ,MOLIT_API_KEY='unit-only')
+    def test_spike_keeps_prior_partition_and_hold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=Source(Path(folder))
+            prior=[self.row]*7
+            s.partition=Mock(return_value=[self.row]*138)
+            with self.assertRaisesRegex(ValueError,'review spike'):
+                s.collect('11110','202501',snapshot_hash(prior),prior)
+            self.assertEqual(list(Path(folder).iterdir()),[])
     def test_existing(self):
         data=ROOT/'data'
         old=json.loads((data/'meta.json').read_bytes())
@@ -53,4 +62,46 @@ class Tests(unittest.TestCase):
         print(len(files),len(parts),total,flush=True)
         old['coverage'].pop()
         with self.assertRaises(ValueError):ledger_meta(old,data)
+class ScheduleGateTests(unittest.TestCase):
+    def check(self,runs,event='schedule',mode='refresh'):
+        import gate
+        history=[dict(id=i+101,status='completed',updated_at=time,conclusion=result)
+                 for i,(time,result,steps) in enumerate(runs)]
+        def github(path):
+            if path.startswith('workflows/'):return {'workflow_runs':history}
+            steps=runs[int(path.split('/')[1])-101][2]
+            return {'jobs':[{'steps':[{'name':name,'conclusion':'success'} for name in steps]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'data').mkdir()
+            (root/'data/meta.json').write_text('{}')
+            with patch.dict(os.environ,GITHUB_EVENT_NAME=event,MODE=mode),patch.object(gate,'ROOT',root), \
+                    patch.object(gate,'online',return_value={}),patch.object(gate,'api',side_effect=github), \
+                    patch.object(gate,'RUN','999'),patch.object(gate,'emit') as emit, \
+                    patch.object(gate,'now',return_value='2026-12-15T13:00:00+09:00'):
+                with patch('builtins.print'):gate.gate()
+                self.assertEqual(emit.call_count,1)
+                return emit.call_args.kwargs
+
+    def test_same_kst_day_late_schedule_only(self):
+        for confirmed in ('NO_NEW_RELEASE','Verify public receipt and frontend'):
+            rows=[('2026-12-14T22:17:00Z','success',['Collect 25 districts from MOLIT',confirmed])]
+            self.assertEqual(self.check(rows),dict(duplicate=True))
+            self.assertEqual(self.check(rows,'workflow_dispatch'),dict(go=True,fetch=True))
+
+    def test_same_day_failure_no_automatic_retry_and_explicit_resume(self):
+        for result in ('failure','cancelled','timed_out'):
+            rows=[('2026-12-14T15:00:00Z',result,[])]
+            self.assertEqual(self.check(rows),dict(duplicate=True))
+            self.assertEqual(self.check(rows,'workflow_dispatch','resume'),dict(go=True,fetch=True))
+        self.assertEqual(self.check([('2026-12-14T22:00:00Z','failure',['HOLD_SOURCE'])]),dict(hold=True))
+
+    def test_prior_day_audit_and_recent_manual_window(self):
+        self.assertEqual(self.check([('2026-12-14T14:59:59Z','failure',[])]),dict(go=True,fetch=True))
+        audit=('2026-12-14T22:00:00Z','success',['Verify history and isolated failure tests'])
+        self.assertEqual(self.check([audit]),dict(go=True,fetch=True))
+        self.assertEqual(self.check([audit]*5+[('2026-12-14T19:05:00Z','failure',[])]),dict(duplicate=True))
+        recent=[('2026-12-15T03:00:00Z','success',['Collect 25 districts from MOLIT','NO_NEW_RELEASE'])]
+        self.assertEqual(self.check(recent,'workflow_dispatch'),dict(duplicate=True))
+
 if __name__=='__main__':unittest.main()

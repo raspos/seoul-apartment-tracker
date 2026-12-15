@@ -94,7 +94,7 @@ class Source:
             require(len(out)<=total,'overflow')
             if len(out)==total:return out
         raise Stop('PAGING')
-    def collect(self,d,m,base):
+    def collect(self,d,m,base,previous=None):
         path=self.cache/(d+'-'+m+'.json.gz')
         if path.exists():
             c=json.loads(gzip.decompress(path.read_bytes()))
@@ -103,18 +103,28 @@ class Source:
                 for x in c['rows']:validated(x,d,m)
                 return c
         rows=self.partition(d,m)
+        if previous is not None:reconcile(previous,rows)
         c=dict(rows=rows,at=now(),sha=snapshot_hash(rows),before=base,run=RUN)
         tmp=path.with_suffix('.tmp')
         tmp.write_bytes(gzip.compress(compact(c),mtime=0))
         tmp.replace(path)
         return c
 
+# 2026-12-15: MOLIT 15126468, 11545 / 202612. Pages of 200 and 1000
+# both returned 138 rows (73 distinct public tuples). No contract id:
+# retain the provider's multiplicity. Never approve a different multiset.
+def reviewed_batch(before,after,stats):
+    return (len(before)==7 and len(after)==138 and stats['added']==131
+            and not any(stats[k] for k in ('removed','changed','ambiguous','cancelled'))
+            and snapshot_hash(before)=='d7fc927547b37f7dd9c5018db9140932781fe59b8f1678537e3c17224398ba2c'
+            and snapshot_hash(after)=='440dad402932d44d9000f7a9648a92fbae00d07067443e5a4b307f3d3d39ad21')
+
 def reconcile(before,after):
     stats,_=diff_rows(before,after)
     require(len(before)+stats['added']-stats['removed']==len(after),'multiset')
     require(not (len(before)>0 and not after),'source unexpectedly empty')
     require(stats['removed']+stats['changed']<=max(8,len(before)*.20),'review removals or corrections')
-    require(not before or len(after)<=max(40,len(before)*3),'review spike')
+    require(not before or len(after)<=max(40,len(before)*3) or reviewed_batch(before,after,stats),'review spike')
     return stats
 
 def collect(cache):
@@ -132,8 +142,17 @@ def collect(cache):
         previous=readmonth(folder,m,parts) if ('11110',m) in parts else defaultdict(list)
         for d in DISTRICTS:
             old=previous[d]
-            c=source.collect(d,m,snapshot_hash(old))
-            delta=reconcile(old,c['rows'])
+            try:
+                c=source.collect(d,m,snapshot_hash(old),old)
+                delta=reconcile(old,c['rows'])
+            except Exception as e:
+                # Never log a URL, payload, key, or provider error body.
+                reason=str(e) if isinstance(e,ValueError) and str(e) in {
+                    'partition','trade','text','missing or invalid field','truncated page',
+                    'repeated page or moving count','overflow','multiset','source unexpectedly empty',
+                    'review removals or corrections','review spike'} else 'response or schema'
+                print('MOLIT validation stopped',m,d,reason,'calls',source.count,flush=True)
+                raise
             stats.update(delta)
             proofs.append(dict(district=d,month=m,fetched=c['at'],before=c['before'],sha=c['sha'],run=c['run'],count=len(c['rows'])))
         print(m,'verified',len(proofs),'partitions',source.count,'calls',flush=True)
