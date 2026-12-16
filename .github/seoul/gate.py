@@ -13,16 +13,22 @@ def api(path):
 
 def gate():
     mode=os.environ['MODE']
-    require(mode in ('audit','refresh','recover','resume'),'mode')
+    require(mode in ('audit','refresh','recover','resume','metadata'),'mode')
     if mode=='audit':emit(go=True);return
     meta=json.loads((ROOT/'data/meta.json').read_bytes())
     public=online()
+    if mode=='metadata':
+        receipt=str((meta.get('ledger') or {}).get('run',''))
+        require(os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch' and public==meta and
+                receipt.isascii() and receipt.isdigit(),'unverified metadata request')
+        return emit(go=True,metadata=True,receipt=receipt)
     if mode=='recover' or public!=meta:
         require(meta['asOf']>public['asOf'] and meta.get('ledger'),'upstream publication mismatch')
         return emit(go=True,recover=True)
     previous=api('workflows/refresh-seoul.yml/runs?branch=main&per_page=15')['workflow_runs']
     scheduled=os.getenv('GITHUB_EVENT_NAME')=='schedule'
-    runs=[r for r in previous if r['status']=='completed' and str(r['id'])!=RUN]
+    runs=[r for r in previous if r['status']=='completed' and str(r['id'])!=RUN
+          and r.get('display_title')!='Seoul metadata only (no collection)']
     if not scheduled:runs=runs[:5]
     kst=timezone(timedelta(hours=9))
     today=datetime.fromisoformat(now()).astimezone(kst).date() if scheduled else None

@@ -80,12 +80,54 @@ def online():
         require(f.status==200 and f.url.startswith(LINK),'public response')
         return json.load(f)
 
+def check_metadata(bundle, root, approved):
+    # Read bytes without extracting archive paths. Only the canonical tag and
+    # the exact root discovery documents are allowed to differ.
+    seen=set()
+    tag=b'<link rel="canonical" href="'+LINK.encode()+b'" />'
+    for member in bundle:
+        if member.isdir():continue
+        name=Path(member.name).as_posix()
+        require(member.isfile() and name in approved and name not in seen,'unexpected artifact file')
+        seen.add(name)
+        candidate=(root/name).read_bytes()
+        original=bundle.extractfile(member).read()
+        if name=='index.html':
+            require(candidate.count(tag)==1 and candidate.count(b'rel="canonical"')==1,'canonical')
+            if candidate!=original:
+                candidate=candidate.replace(tag,b'')
+        require(original==candidate,'release would change '+name)
+    require(approved-seen <= {'sitemap.xml','robots.txt'},'missing original file')
+    require((root/'robots.txt').read_text().strip()=='Sitemap: '+LINK+'sitemap.xml','robots changed')
+    import xml.etree.ElementTree as ET
+    pages=ET.fromstring((root/'sitemap.xml').read_bytes()).findall('{*}url')
+    require(len(pages)==1 and pages[0].findtext('{*}loc')==LINK,'unexpected sitemap')
+
+def metadata_only(archive):
+    import tarfile
+    meta=json.loads((base/'meta.json').read_bytes())
+    require(meta.get('ledger') and meta['ledger']['daily']==sha((base/'daily.json.gz').read_bytes()),'daily')
+    ledger_meta(meta,base)
+    require(online()==meta,'publication moved')
+    materialize()
+    shutil.copytree(base,PUBLIC/'data')
+    approved={p.relative_to(PUBLIC).as_posix() for p in PUBLIC.rglob('*') if p.is_file()}
+    with tarfile.open(archive) as bundle:
+        check_metadata(bundle,PUBLIC,approved)
+    print('METADATA_ONLY',len(approved),'files checked; data and ledger preserved',meta['asOf'])
+    output('METADATA')
+
 def verify(meta):
     for delay in [0,15,35,60,100]:
         time.sleep(delay)
         live=online()
         if live!=meta:continue
-        for path in ['data/daily.json.gz','app.js','distance.js','index.html','databrew-analytics.js','data/months/'+meta['snapshotDate'][:7]+'.json.gz']:
+        if os.environ.get('MODE')=='metadata':
+            # meta.json remains unchanged. Wait for the new HTML to propagate first.
+            with urllib.request.urlopen(LINK+'?verify='+RUN,timeout=30) as response:
+                require(response.status==200 and response.url.startswith(LINK),'routing')
+                if response.read()!=(PUBLIC/'index.html').read_bytes():continue
+        for path in ['data/daily.json.gz','app.js','distance.js','index.html','robots.txt','sitemap.xml','databrew-analytics.js','data/months/'+meta['snapshotDate'][:7]+'.json.gz']:
             with urllib.request.urlopen(LINK+path+'?verify='+RUN,timeout=30) as response:
                 b=response.read()
                 require(response.status==200 and response.url.startswith(LINK),'routing')
@@ -169,6 +211,7 @@ def build(cache):
 
 if __name__=='__main__':
     if sys.argv[1]=='verify':verify(json.loads((PUBLIC/'data/meta.json').read_bytes()))
+    elif sys.argv[1]=='metadata':metadata_only(Path(sys.argv[2]))
     elif sys.argv[1]=='recover':
         meta=json.loads((base/'meta.json').read_bytes())
         require(meta.get('ledger') and meta['ledger']['daily']==sha((base/'daily.json.gz').read_bytes()),'no valid recovery')

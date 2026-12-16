@@ -1,10 +1,11 @@
 name: Seoul verified transactions
+run-name: ${{ inputs.mode == 'metadata' && 'Seoul metadata only (no collection)' || 'Seoul verified transactions' }}
 on:
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [refresh, resume, recover, audit]
+        options: [refresh, resume, recover, audit, metadata]
         default: refresh
   schedule:
     - cron: "17 22 * * *"
@@ -50,6 +51,12 @@ jobs:
       - name: Verify history and isolated failure tests
         if: steps.gate.outputs.go == 'true'
         run: python .github/seoul/test_cloud.py
+      - name: Compare public metadata against the last verified Pages artifact
+        if: steps.gate.outputs.metadata == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ steps.gate.outputs.receipt }}" -R "$GITHUB_REPOSITORY" -n github-pages -D "$RUNNER_TEMP/previous"
       - name: Restore verified partition checkpoints
         if: steps.gate.outputs.fetch == 'true'
         id: restore
@@ -78,9 +85,11 @@ jobs:
           key: molit-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Reconcile and validate all source and derived partitions
         id: build
-        if: steps.gate.outputs.fetch == 'true' || steps.gate.outputs.recover == 'true'
+        if: steps.gate.outputs.fetch == 'true' || steps.gate.outputs.recover == 'true' || steps.gate.outputs.metadata == 'true'
         run: |
-          if [[ "${{ steps.gate.outputs.recover }}" == 'true' ]]; then
+          if [[ "${{ steps.gate.outputs.metadata }}" == 'true' ]]; then
+            python .github/seoul/build.py metadata "$RUNNER_TEMP/previous/artifact.tar"
+          elif [[ "${{ steps.gate.outputs.recover }}" == 'true' ]]; then
             python .github/seoul/build.py recover
           else
             python .github/seoul/build.py .partial
@@ -99,7 +108,7 @@ jobs:
         run: echo 'Complete window, no new data. Keep previous public release.'
       - name: Verify complete release
         id: release
-        if: contains(fromJSON('["BASELINE","CHANGED","RECOVERY"]'),steps.build.outputs.status)
+        if: contains(fromJSON('["BASELINE","CHANGED","RECOVERY","METADATA"]'),steps.build.outputs.status)
         run: |
           for file in publish/*.js; do node --check "$file"; done
           test -s publish/data/meta.json && test -s publish/data/daily.json.gz
@@ -114,7 +123,7 @@ jobs:
         if: steps.release.outputs.ready == 'true'
         run: |
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          if [[ "${{ steps.build.outputs.status }}" != RECOVERY ]]; then
+          if [[ "${{ steps.build.outputs.status }}" != RECOVERY && "${{ steps.build.outputs.status }}" != METADATA ]]; then
             cp -R publish/data/. data/
             cp publish/app.js publish/distance.js .
             git add -- data app.js distance.js
@@ -123,7 +132,11 @@ jobs:
             git commit -m "Verified Seoul MOLIT release $GITHUB_RUN_ID"
             git push origin HEAD:main
           fi
-          echo "LEDGER_COMMIT $(git rev-parse HEAD)"
+          if [[ "${{ steps.build.outputs.status }}" == METADATA ]]; then
+            echo 'METADATA_ONLY No source requests or ledger changes.'
+          else
+            echo "LEDGER_COMMIT $(git rev-parse HEAD)"
+          fi
       - uses: actions/deploy-pages@v4
         if: steps.release.outputs.ready == 'true'
         id: deploy
