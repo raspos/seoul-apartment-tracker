@@ -7,7 +7,7 @@ from rules import analyze, DISTRICTS, months, now, HISTORY_START, history_status
 from analytics import Dataset
 from quality import report
 
-ASSETS='index.html app.js core.js api_client.js distance.js style.css og-image.png .nojekyll CNAME databrew-analytics.js databrew-analytics.css'.split()
+ASSETS='index.html robots.txt sitemap.xml app.js core.js api_client.js distance.js style.css og-image.png .nojekyll CNAME databrew-analytics.js databrew-analytics.css'.split()
 LINK='https://records.databrew.co.kr/'
 PUBLIC=ROOT/'publish'
 base=ROOT/'data'
