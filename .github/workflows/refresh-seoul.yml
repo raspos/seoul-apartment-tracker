@@ -67,6 +67,7 @@ jobs:
           restore-keys: |
             molit-v1-${{ github.sha }}-
             molit-v1-${{ hashFiles('.github/seoul/source.py', '.github/seoul/rules.py') }}-
+            molit-v1-587543515d3f4e7154db2cabcd1ecfd015d3cc5e-50721077741-1
             molit-v1-7e07bf8266fdee61f9416013044003c8dd651799-49236022973-1
       - name: Collect 25 districts from MOLIT
         if: steps.gate.outputs.fetch == 'true'

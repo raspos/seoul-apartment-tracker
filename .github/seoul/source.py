@@ -114,6 +114,14 @@ class Source:
 # both returned 138 rows (73 distinct public tuples). No contract id:
 # retain the provider's multiplicity. Never approve a different multiset.
 def reviewed_batch(before,after,stats):
+    # 2026-12-21 KST: MOLIT 15126468, 11650 / 202612. Page sizes 1000 and
+    # 200 (two pages) returned the identical multiset. Of 210 rows, 200
+    # are dated Dec 15; 53 distinct public tuples. No contract ID is supplied.
+    # Keep all occurrences. The exact before/after pair is required.
+    if len(before)==7 and len(after)==210 and stats['added']==203:
+        return (not any(stats[k] for k in ('removed','changed','ambiguous','cancelled'))
+                and snapshot_hash(before)=='bfb79082d5db4181d4ef3e3a026428b842db9fd4a0463eab40dd21bfe9229405'
+                and snapshot_hash(after)=='36e0741cacc26daddadf0e82f088721c734b38b86813d2f002807794d3e7b505')
     return (len(before)==7 and len(after)==138 and stats['added']==131
             and not any(stats[k] for k in ('removed','changed','ambiguous','cancelled'))
             and snapshot_hash(before)=='d7fc927547b37f7dd9c5018db9140932781fe59b8f1678537e3c17224398ba2c'

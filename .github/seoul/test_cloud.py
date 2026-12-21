@@ -51,6 +51,11 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'review spike'):
                 s.collect('11110','202501',snapshot_hash(prior),prior)
             self.assertEqual(list(Path(folder).iterdir()),[])
+    def test_seocho_count_alone_does_not_clear_spike(self):
+        row=dict(self.row,district='11650',day='2026-12-15')
+        with self.assertRaisesRegex(ValueError,'review spike'):
+            reconcile([row]*7,[row]*210)
+
     def test_existing(self):
         data=ROOT/'data'
         old=json.loads((data/'meta.json').read_bytes())
