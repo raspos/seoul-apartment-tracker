@@ -56,6 +56,29 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'review spike'):
             reconcile([row]*7,[row]*210)
 
+    def test_dongdaemun_count_and_different_tuples_remain_on_hold(self):
+        row=dict(self.row,district='11230',day='2026-12-18')
+        with self.assertRaisesRegex(ValueError,'review spike'):
+            reconcile([row]*39,[row]*136)
+
+    @patch.dict(os.environ,MOLIT_API_KEY='unit-only')
+    @patch('source.time.sleep')
+    def test_transport_budget_and_no_retry_on_access_limits(self,sleep):
+        from http.client import IncompleteRead
+        from ssl import SSLCertVerificationError
+        from urllib.error import URLError
+        s=Source(None)
+        s.opener.open=Mock(side_effect=[TimeoutError(),IncompleteRead(b''),ConnectionResetError()])
+        with self.assertRaisesRegex(Stop,'NETWORK'):
+            s.page('11110','202501',1)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],[1,5,30])
+        for error,code in [(HTTPError('',503,'',{'Retry-After':'600'},None),'HTTP_503'),
+                           (URLError(SSLCertVerificationError()),'TLS')]:
+            s.opener.open=Mock(side_effect=error)
+            with self.assertRaisesRegex(Stop,code):
+                s.page('11110','202501',1)
+            self.assertEqual(s.opener.open.call_count,1)
+
     def test_existing(self):
         data=ROOT/'data'
         old=json.loads((data/'meta.json').read_bytes())

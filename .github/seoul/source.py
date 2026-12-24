@@ -1,6 +1,8 @@
 """Fetch only approved public MOLIT trade fields. Never store raw XML, keys or request URLs."""
 import argparse, gzip, hashlib, json, os, re, sys, time, urllib.request, urllib.error, urllib.parse
 from collections import Counter, defaultdict
+from http.client import IncompleteRead
+from ssl import SSLCertVerificationError
 from datetime import date,datetime,timedelta
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -63,9 +65,11 @@ class Source:
         self.cache=cache
     def page(self,d,m,page):
         url=ENDPOINT+'?'+urllib.parse.urlencode(dict(serviceKey=urllib.parse.unquote(self.key),LAWD_CD=d,DEAL_YMD=m,pageNo=page,numOfRows=1000))
-        for attempt in range(3):
+        # Keep three attempts and the overall request cap. A bad certificate,
+        # provider refusal or Retry-After must not be retried.
+        for attempt,delay in enumerate((1, 5, 30), start=1):
             if self.count>=250:raise Stop('BUDGET')
-            time.sleep([1,3,8][attempt])
+            time.sleep(delay)
             self.count+=1
             try:
                 with self.opener.open(url,timeout=30) as response:
@@ -73,8 +77,14 @@ class Source:
             except urllib.error.HTTPError as e:
                 if e.code in (401,403,429,404) or e.headers.get('Retry-After'):raise Stop('HTTP_'+str(e.code)) from None
                 if e.code not in (408,500,502,503,504):raise Stop('HTTP_'+str(e.code)) from None
+                print('MOLIT transient HTTP',e.code,'attempt',attempt,'page',page,m,d,flush=True)
                 continue
-            except (urllib.error.URLError,TimeoutError,ConnectionError):continue
+            except (urllib.error.URLError,TimeoutError,ConnectionError,IncompleteRead) as e:
+                cause = getattr(e,'reason',e)
+                if isinstance(cause,SSLCertVerificationError):raise Stop('TLS') from None
+                # Log only the exception class, never a potentially signed URL.
+                print('MOLIT transient',type(cause).__name__,'attempt',attempt,'page',page,m,d,flush=True)
+                continue
             doc=ET.fromstring(b)
             for node in doc.iter():node.tag=node.tag.split('}')[-1]
             code=(doc.findtext('.//resultCode') or doc.findtext('.//returnReasonCode') or '').strip()
@@ -146,7 +156,9 @@ def collect(cache):
     source=Source(cache)
     stats=Counter()
     proofs=[]
-    for m in targets[-4:]:
+    # Check the most volatile month first so a review hold does not waste
+    # three months of calls. The builder still reconciles all 100 partitions.
+    for m in reversed(targets[-4:]):
         previous=readmonth(folder,m,parts) if ('11110',m) in parts else defaultdict(list)
         for d in DISTRICTS:
             old=previous[d]
