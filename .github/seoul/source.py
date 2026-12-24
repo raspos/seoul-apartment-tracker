@@ -124,6 +124,14 @@ class Source:
 # both returned 138 rows (73 distinct public tuples). No contract id:
 # retain the provider's multiplicity. Never approve a different multiset.
 def reviewed_batch(before,after,stats):
+    # 2026-12-24 KST: operator-approved MOLIT 15126468, 11230 / 202612.
+    # Page sizes 1000 (one page) and 68 (two pages) independently matched
+    # all 136 occurrences, 127 distinct public tuples, 74 dated Dec 18.
+    # Only this addition-only transition, never a district-wide exemption.
+    if len(before)==39 and len(after)==136 and stats['added']==97:
+        return (not any(stats[k] for k in ('removed','changed','ambiguous','cancelled'))
+                and snapshot_hash(before)=='5d8af2209a18a9b4c7bc878d76cbd999b91928e332cbe0f1547f345272ed0490'
+                and snapshot_hash(after)=='3301bc5ebbda3d0acb7dca387db51032244f45304dffbed344c10fc7466fce3d')
     # 2026-12-21 KST: MOLIT 15126468, 11650 / 202612. Page sizes 1000 and
     # 200 (two pages) returned the identical multiset. Of 210 rows, 200
     # are dated Dec 15; 53 distinct public tuples. No contract ID is supplied.

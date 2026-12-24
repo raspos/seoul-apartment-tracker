@@ -56,6 +56,20 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'review spike'):
             reconcile([row]*7,[row]*210)
 
+    def test_dongdaemun_requires_both_digests_and_no_other_changes(self):
+        from source import reviewed_batch
+        a='5d8af2209a18a9b4c7bc878d76cbd999b91928e332cbe0f1547f345272ed0490'
+        b='3301bc5ebbda3d0acb7dca387db51032244f45304dffbed344c10fc7466fce3d'
+        stats=dict(added=97,removed=0,changed=0,ambiguous=0,cancelled=0)
+        def check(x,y,**changes):
+            with patch('source.snapshot_hash',side_effect=[x,y]):
+                return reviewed_batch([self.row]*39,[self.row]*136,{**stats,**changes})
+        self.assertTrue(check(a,b))
+        self.assertFalse(check(a,'0'*64))
+        self.assertFalse(check('0'*64,b))
+        for key in stats:
+            self.assertFalse(check(a,b,**{key:1}))
+
     def test_dongdaemun_count_and_different_tuples_remain_on_hold(self):
         row=dict(self.row,district='11230',day='2026-12-18')
         with self.assertRaisesRegex(ValueError,'review spike'):
