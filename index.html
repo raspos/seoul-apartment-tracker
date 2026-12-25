@@ -23,4 +23,73 @@
 <section class="method"><h2>판정 기준</h2><details><summary>데이터 품질 · 식별 기준</summary><button id="loadQuality" type="button">품질 보고서 확인</button><div id="qualityReport"></div></details><details><summary>자료 갱신 이력</summary><button id="loadUpdateHistory" type="button">변경 이력 확인</button><div id="updateHistory"></div></details><div><p><b>비교 단위</b> 구·법정동·지번·단지명·전용면적의 소수점을 버린 정수값을 함께 묶습니다. 84.12·84.34·84.99㎡는 84㎡ 그룹, 85.00㎡는 85㎡ 그룹입니다. 실제 면적은 표에 그대로 표시합니다. 지번이 없는 자료는 동일 단지 식별이 불확실할 수 있습니다.</p><p><b>판정 기준</b> 해제 거래를 제외한 이전 계약일의 최고가와 비교합니다. 같은 가격은 ‘동일 최고가’, 첫 거래는 ‘첫 관측’입니다. 같은 날의 선후관계는 알 수 없어 그날 최고 금액만 갱신 후보로 표시합니다.</p><p><b>역대 신고가 제한</b> 2019년 1월 이후 자료로 비교합니다. 해당 구의 2019년 1월부터 거래 월까지 모든 월이 적재되어야 최고가 경신으로 판정합니다. 2019년 이전을 포함한 역대 신고가를 의미하지 않습니다.</p><p><b>자료의 한계</b> 신고 지연·정정·해제로 결과가 바뀝니다. 동·호와 고유 거래번호가 없어 같은 조건의 복수 거래를 개별 추적할 수 없습니다. 구·월 전체 재수집으로 스냅샷을 교체하고 동일 행의 건수는 보존합니다.</p></div></section>
 </details></div><section id="regionalView" class="panel" hidden><div class="section-head"><div><p class="eyebrow">지역별 신고가</p><h2>어느 구에서 신고가가 나왔을까</h2></div><button id="backFromRegional" type="button">전체 현황 ←</button></div><div class="regional-filters"><label>계약월<input id="regionalMonth" type="month" min="2019-01"></label><label>자치구<select id="regionalDistrict"><option value="">서울 전체</option></select></label></div><p id="regionalSummary" class="subtle"></p><div id="regionalList" class="top-districts"></div></section><section id="neighborhoodView" class="panel neighborhood-panel" hidden><div class="section-head"><div><p class="eyebrow">우리동네 신고가</p><h2>동네의 새 기록을 찾아보세요</h2></div><button id="backOverview" type="button">전체 현황 ←</button></div><form id="neighborhoodForm" class="neighborhood-form"><label>자치구<select id="neighborhoodDistrict" required><option value="">구 선택</option></select></label><label>법정동<select id="neighborhoodDong"><option value="">전체 동</option></select></label><label>계약 시작일<input id="neighborhoodFrom" type="date" min="2019-01-01" required></label><label>계약 종료일<input id="neighborhoodTo" type="date" min="2019-01-01" required></label><button type="submit" class="primary">신고가 조회</button></form><div class="neighborhood-result-head"><div><h3 id="neighborhoodTitle">동네와 기간을 선택하세요</h3><p id="neighborhoodSummary" class="subtle">2019년부터 비교 · 금액 단위 억원</p></div><button id="downloadNeighborhood" type="button" disabled>현재 표 PNG ↓</button></div><div class="table-wrap"><table class="neighborhood-table"><thead><tr><th>단지 / 법정동</th><th>전용면적</th><th>거래가(억)</th><th>층</th><th>계약일</th><th>이전 기록(억)</th><th>상승액(억)</th></tr></thead><tbody id="neighborhoodRows"></tbody></table></div><p id="neighborhoodEmpty" class="empty">조회 조건을 선택해 주세요.</p><div class="pagination"><button id="neighborhoodPrev" type="button" disabled>← 이전</button><span id="neighborhoodPages">0 / 0</span><button id="neighborhoodNext" type="button" disabled>다음 →</button></div><p class="export-note">이미지는 현재 페이지의 표를 저장합니다. · 출처: 국토교통부 아파트 매매 실거래가 상세 자료</p></section><footer><a href="https://raspos.github.io/databrew/">© 2026 databrew</a><a href="https://www.data.go.kr/data/15126468/openapi.do">국토교통부 실거래가 ↗</a></footer></main>
 <dialog id="detail"><button id="closeDetail" class="close">닫기 ×</button><div id="detailContent"></div></dialog><script defer src="/databrew-analytics.js?v=61f3b92d539c"></script>
+<script>
+/* databrew public project counter v1 — one browser per KST day. */
+(() => {
+  'use strict';
+  const host = location.hostname;
+  const project = host.endsWith('.databrew.co.kr') ? host.slice(0,-15) : '';
+  if (!/^[a-z0-9-]+$/.test(project) || project === 'www' ||
+      /^\/(?:admin|control|studio|api)(?:\/|$)/i.test(location.pathname) ||
+      window.top !== window || document.querySelector('[data-databrew-project-counter]')) return;
+  const query = new URLSearchParams(location.search);
+  if (query.has('preview') || query.has('debug')) return;
+  const prefix = 'raspos_databrew_project_' + project.replace(/-/g,'_');
+  const totalKey = project === 'governor' ? 'raspos_bok_governor_total_v1' : prefix + '_total_v1';
+  const api = 'https://countapi.mileshilliard.com/api/v1/';
+  const cookieDenied = () => /(?:^|;\s*)databrew_analytics_(?:admin=1|consent=denied)(?:;|$)/.test(document.cookie);
+  const canCount = () => !cookieDenied() && !navigator.webdriver && !navigator.globalPrivacyControl &&
+    navigator.doNotTrack !== '1' && window.doNotTrack !== '1' &&
+    !/bot|spider|crawler|preview|headless|lighthouse|prerender/i.test(navigator.userAgent);
+  const row = document.createElement('div');
+  row.dataset.databrewProjectCounter = 'v1';
+  row.hidden = true;
+  row.setAttribute('aria-label','프로젝트 방문 수');
+  row.title = '한국 시간 기준 브라우저당 하루 한 번 · 누적은 카운터 집계 시작 이후';
+  row.style.cssText = 'box-sizing:border-box;max-width:100%;padding:8px 16px;text-align:center;font:500 12px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;opacity:.8;color:inherit;overflow-wrap:anywhere';
+  document.body.appendChild(row);
+  const day = () => new Date(Date.now()+9*3600000).toISOString().slice(0,10).replace(/-/g,'');
+  let busy=false,last=0;
+  async function read(key, hit) {
+    const controller = new AbortController();
+    const timer = setTimeout(()=>controller.abort(),7000);
+    try {
+      const r = await fetch(api+(hit?'hit/':'get/')+encodeURIComponent(key),{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal});
+      if(!r.ok) return null;
+      const data=await r.json();
+      return Number.isSafeInteger(data.value)&&data.value>=0 ? data.value : null;
+    } catch { return null; } finally {clearTimeout(timer);}
+  }
+  async function update(){
+    if(busy || document.visibilityState!=='visible' || Date.now()-last<30000 || cookieDenied()) return;
+    busy=true;
+    const d=day();
+    const localKey=prefix+'_counted_v1';
+    const run=async()=>{
+      let hit=false;
+      if(canCount()) try {
+        if(localStorage.getItem(localKey)!==d){
+          localStorage.setItem(localKey,d);
+          hit=true;
+        }
+      } catch {}
+      const [today,total]=await Promise.all([read(prefix+'_d_'+d,hit),read(totalKey,hit)]);
+      if(today!==null && total!==null && total>=today){
+        row.textContent='오늘 방문 '+today.toLocaleString('ko-KR')+' · 누적 방문 '+total.toLocaleString('ko-KR');
+        row.hidden=false;
+      } else if(total!==null){
+        row.textContent='누적 방문 '+total.toLocaleString('ko-KR');
+        row.hidden=false;
+      }
+      last=Date.now();
+    };
+    try { if(navigator.locks) await navigator.locks.request(localKey,run); else await run(); }
+    catch {} finally {busy=false;}
+  }
+  document.addEventListener('visibilitychange',update);
+  window.addEventListener('pageshow',update);
+  window.addEventListener('online',update);
+  update();
+})();
+</script>
 </body></html>
