@@ -1,0 +1,80 @@
+name: One-time verified visit-counter publication
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-counter-only.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: seoul-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Existing validation tests
+        run: python .github/seoul/test_cloud.py
+      - name: Verify every published asset against the existing public release
+        run: |
+          python - <<'PY'
+          import concurrent.futures, gzip, json, re, shutil, subprocess, sys, urllib.request
+          from pathlib import Path
+          sys.path.insert(0,'.github/seoul')
+          from build import ASSETS, LINK, PUBLIC, base, materialize, online
+          from source import ledger_meta, sha, require
+          old_commit = '5c7409b4a19bd4efa6d0cb2aefb84f4d223b03c2'
+          allowed = {'index.html','.github/workflows/publish-counter-only.yml'}
+          changed = set(subprocess.check_output(['git','diff','--name-only',old_commit,'HEAD'],text=True).splitlines())
+          require(changed == allowed,'unexpected changes since verified publication')
+          old = subprocess.check_output(['git','show',old_commit+':index.html'])
+          new = Path('index.html').read_bytes()
+          pattern = rb'<script>\r?\n/\* databrew public project counter v1[^\n]*\*/[\s\S]*?\r?\n</script>\r?\n'
+          removed, count = re.subn(pattern,b'',new)
+          require(count==1 and removed==old,'counter is not the only HTML change')
+          meta = json.loads((base/'meta.json').read_bytes())
+          require(meta.get('ledger') and meta['ledger']['daily']==sha((base/'daily.json.gz').read_bytes()),'daily digest mismatch')
+          ledger_meta(meta,base)
+          require(online()==meta,'public ledger differs')
+          materialize()
+          shutil.copytree(base,PUBLIC/'data')
+          paths = sorted(p for p in PUBLIC.rglob('*') if p.is_file())
+          def compare(p):
+              name = p.relative_to(PUBLIC).as_posix()
+              expected = old if name=='index.html' else p.read_bytes()
+              with urllib.request.urlopen(LINK+name,timeout=35) as response:
+                  require(response.status==200 and response.url.startswith(LINK),'public routing '+name)
+                  actual=response.read()
+              if name.endswith('.gz') and actual[:2]!=b'\x1f\x8b':
+                  expected=gzip.decompress(expected)
+              require(actual==expected,'public bytes differ: '+name)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+              for _ in executor.map(compare,paths): pass
+          require(online()==meta,'publication changed during verification')
+          print('COUNTER_ONLY_VERIFIED',len(paths),'unchanged public files (except index counter)',meta['ledger']['sha256'])
+          PY
+          for file in publish/*.js; do node --check "$file"; done
+          cmp index.html publish/index.html
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish
+      - uses: actions/deploy-pages@v4
+        id: deploy
+      - name: Verify published counter and ledger
+        env:
+          MODE: metadata
+        run: python .github/seoul/build.py verify
